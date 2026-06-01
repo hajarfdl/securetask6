@@ -70,10 +70,12 @@ module.exports = async (req, res) => {
             const user   = result.rows[0];
 
             if (user && user.mot_de_passe === password) {
-                return res.json({
-                    success: true,
-                    user: { id: user.id, nom: user.nom, email: user.email, role: user.role }
-                });
+                const token = jwt.sign(
+                 { id: user.id, role: user.role, email: user.email, nom: user.nom },
+                        process.env.JWT_SECRET,
+                    { expiresIn: '8h' }
+                );
+                return res.json({ success: true, token });
             }
             return res.status(401).json({ success: false, message: 'Email ou mot de passe incorrect' });
         }

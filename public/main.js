@@ -1,11 +1,21 @@
 // ═══════════════════════════════════════════
 //  SecureTask — main.js (version avec API)
 // ═══════════════════════════════════════════
-
+function authHeaders() {
+    return {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + localStorage.getItem('st_token')
+    };
+}
 const API = 'https://securetask6.vercel.app/api';
 // ─── AUTH ───
 function isLoggedIn() {
-    return !!localStorage.getItem('securetask_logged');
+    return !!localStorage.getItem('st_token');
+}
+function logout() {
+    localStorage.removeItem('st_token');
+    localStorage.removeItem('securetask_user');
+    window.location.href = 'connexion.html';
 }
 
 function requireAuth() {
@@ -43,12 +53,14 @@ function initLogin() {
             const data = await res.json();
 
             if (data.success) {
-                localStorage.setItem('securetask_logged', '1');
+                localStorage.setItem('st_token', data.token);
+                const payload = JSON.parse(atob(data.token.split('.')[1]));
                 localStorage.setItem('securetask_user', JSON.stringify({
-                    nom: data.user.nom,
-                    email: data.user.email,
-                    role: data.user.role,
-                    initiales: data.user.nom.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
+                    id: payload.id,
+                    nom: payload.nom,
+                    email: payload.email,
+                    role: payload.role,
+                    initiales: payload.nom.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
                 }));
                 window.location.href = 'index.html';
             } else {
@@ -60,6 +72,7 @@ function initLogin() {
             errEl.textContent = 'Erreur de connexion au serveur.';
         }
     });
+    
 }
 
 // ─── REGISTER ───
@@ -85,10 +98,13 @@ function initRegister() {
         sucEl.style.display = 'none';
         
         // Vérification code d'accès
-        if (codeAcces !== 'AABB-AABB-1234') {
-            errEl.style.display = 'block';
-            errEl.textContent = 'Code d\'accès invalide.';
-            return;
+        const { nom, email, password, codeAcces } = req.body;
+
+        if (!codeAcces || codeAcces.toUpperCase() !== process.env.ACCESS_CODE) {
+            return res.status(403).json({
+            success: false,
+            message: "Code d'accès invalide."
+            });
         }
         // Vérification rôle
         if (!role) {
@@ -150,7 +166,7 @@ function initRegister() {
 // ─── TÂCHES ───
 async function loadTasks() {
     try {
-        const res = await fetch(`${API}/taches`);
+        const res = await fetch(`${API}/taches`, { headers: authHeaders() });
         const tasks = await res.json();
         // Convertir le format base de données → format application
         return tasks.map(t => ({
@@ -171,11 +187,8 @@ async function loadTasks() {
 
 async function saveTask(task) {
     try {
-        const res = await fetch(`${API}/taches`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(task)
-        });
+        const res = await fetch(`${API}/taches`, { method: 'POST', headers: authHeaders(), body: JSON.stringify(task) });
+        
         return await res.json();
     } catch (err) {
         console.error('Erreur sauvegarde:', err);
@@ -671,12 +684,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     initSidebar();
     initModals();
 
-    if (page === 'dashboard') await renderDashboard();
-    if (page === 'kanban') { await renderKanban(); initDragDrop(); }
+    if (page === 'dashboard') {
+    await renderDashboard();
+    appliquerRestrictionsRole();
+}
+    if (page === 'kanban') {
+    await renderKanban();
+    initDragDrop();
+    appliquerRestrictionsRole();
+}
     if (page === 'taches') {
         const tasks = await loadTasks();
         await renderTaskList(tasks);
         initTaskListFilters(tasks);
+        appliquerRestrictionsRole();
     }
     if (page === 'calendrier') {
         await renderCalendar();
@@ -690,7 +711,28 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (calMonth > 11) { calMonth = 0; calYear++; }
             await renderCalendar(calYear, calMonth);
         });
+        appliquerRestrictionsRole();
     }
-    if (page === 'nouvelle-tache') initNewTaskForm();
-    if (page === 'equipe') await renderTeam();
+    if (page === 'nouvelle-tache') {
+    initNewTaskForm();
+    appliquerRestrictionsRole();
+}
+
+if (page === 'equipe') {
+    await renderTeam();
+    appliquerRestrictionsRole();
+}
 });
+function appliquerRestrictionsRole() {
+    const user = JSON.parse(localStorage.getItem('securetask_user'));
+    if (!user) return;
+
+    if (user.role !== 'Lead Securite') {
+        document.querySelectorAll('.btn-delete, .btn-supprimer')
+            .forEach(b => b.style.display = 'none');
+    }
+    if (user.role === 'Observateur') {
+        document.querySelectorAll('.btn-new-task, .btn-nouvelle-tache')
+            .forEach(b => b.style.display = 'none');
+    }
+}

@@ -1,3 +1,5 @@
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 require('dotenv').config({ path: '.env.local' });
 
 const express = require('express');
@@ -17,7 +19,7 @@ const pool = new Pool({
         rejectUnauthorized: false,
     },
 });
-
+console.log('DB URL:', process.env.DATABASE_URL)
 pool.connect()
     .then(() => console.log('✅ Connected to Neon PostgreSQL'))
     .catch(err => console.error('❌ Database connection error:', err));
@@ -58,24 +60,66 @@ async function initDB() {
 
         if (parseInt(result.rows[0].count) === 0) {
 
-            await pool.query(`
-                INSERT INTO users (nom, email, mot_de_passe, role)
-                VALUES
-                ('Karim Alaoui', 'test@securetask.ma', 'password123', 'Lead Securite'),
-                ('Ahmad', 'ahmad@securetask.ma', 'password123', 'Ingenieur SSI'),
-                ('Sara', 'sara@securetask.ma', 'password123', 'Ingenieur SSI'),
-                ('Laila', 'laila@securetask.ma', 'password123', 'Observateur')
-            `);
+           const h = await bcrypt.hash('password123', 12);
 
-            console.log('✅ Utilisateurs initiaux créés !');
-        }
+            await pool.query(
+            `INSERT INTO users (nom, email, mot_de_passe, role)
+            VALUES
+            ($2, $1, $3, 'Lead Securite'),
+            ($4, $1, $5, 'Ingenieur SSI'),
+            ($6, $1, $7, 'Ingenieur SSI'),
+            ($8, $1, $9, 'Observateur')`,
+            [
+            h,
+            'Karim Alaoui', 'test@securetask.ma',
+            'Ahmad', 'ahmad@securetask.ma',
+            'Sara', 'sara@securetask.ma',
+            'Laila', 'laila@securetask.ma'
+          ]
+            );
 
-    } catch (error) {
+            console.log('✅ Utilisateurs initiaux créés avec mots de passe hachés !');
+
+    } } catch (error) {
         console.error('❌ Erreur init DB :', error);
     }
 }
 
 initDB();
+function authMiddleware(req, res, next) {
+    const header = req.headers['authorization'];
+    if (!header) {
+        return res.status(401).json({ error: 'Non connecté — token manquant' });
+    }
+    const token = header.split(' ')[1];
+    try {
+        req.user = jwt.verify(token, process.env.JWT_SECRET);
+        next();
+    } catch (e) {
+        res.status(401).json({ error: 'Token invalide ou expiré' });
+    }
+}
+function requireRole(...roles) {
+    return (req, res, next) => {
+        if (!req.user) {
+            return res.status(401).json({ error: 'Non authentifié' });
+        }
+        if (!roles.includes(req.user.role)) {
+            return res.status(403).json({ error: 'Accès refusé — rôle insuffisant' });
+        }
+        next();
+    };
+}
+async function logEvent(event, userId, ip, details) {
+    try {
+        await pool.query(
+            'INSERT INTO audit_log (event, user_id, ip, details) VALUES ($1, $2, $3, $4)',
+            [event, userId || null, ip, details]
+        );
+    } catch (e) {
+        console.error('Erreur audit log:', e);
+    }
+}
 
 // ── Routes API ──
 
@@ -98,8 +142,9 @@ app.post('/api/login', async (req, res) => {
 
         const user = result.rows[0];
 
-        if (user && user.mot_de_passe === password) {
-
+        const motDePasseCorrect = user && await bcrypt.compare(password, user.mot_de_passe);
+        if (motDePasseCorrect) {
+            await logEvent('LOGIN_OK', user.id, req.ip, user.email);
             return res.json({
                 success: true,
                 user: {
@@ -110,7 +155,7 @@ app.post('/api/login', async (req, res) => {
                 }
             });
         }
-
+        await logEvent('LOGIN_FAIL', null, req.ip, email);
         res.status(401).json({
             success: false,
             message: 'Email ou mot de passe incorrect'
@@ -164,11 +209,10 @@ app.post('/api/register', async (req, res) => {
             });
         }
 
-        await pool.query(
-            'INSERT INTO users (nom, email, mot_de_passe, role) VALUES ($1, $2, $3, $4)',
-            [nom, email, password, 'Utilisateur']
-        );
-
+       const hash = await bcrypt.hash(password, 12);
+       await pool.query('INSERT INTO users (nom, email, mot_de_passe, role) VALUES ($1, $2, $3, $4)',
+       [nom, email, hash, 'Utilisateur']);
+       await logEvent('REGISTER', null, req.ip, email);
         res.json({
             success: true,
             message: 'Compte créé avec succès.'
@@ -187,7 +231,7 @@ app.post('/api/register', async (req, res) => {
 
 // ── TACHES ──
 
-app.get('/api/taches', async (req, res) => {
+app.get('/api/taches',        authMiddleware, async (req, res) => {
 
     try {
 
@@ -205,7 +249,11 @@ app.get('/api/taches', async (req, res) => {
     }
 });
 
-app.post('/api/taches', async (req, res) => {
+// Créer une tâche : Lead ou Ingénieur SSI seulement
+app.post('/api/taches',
+    authMiddleware,
+    requireRole('Lead Securite', 'Ingenieur SSI'),
+    async (req, res) => {
 
     try {
 
@@ -236,7 +284,7 @@ app.post('/api/taches', async (req, res) => {
                 (labels || []).join(', ')
             ]
         );
-
+        await logEvent('CREATE_TASK', req.user.id, req.ip, `Tâche: ${titre}`);
         res.json({
             success: true,
             id: result.rows[0].id
@@ -251,7 +299,11 @@ app.post('/api/taches', async (req, res) => {
     }
 });
 
-app.put('/api/taches/:id', async (req, res) => {
+// Modifier une tâche : Lead ou Ingénieur SSI seulement
+app.put('/api/taches/:id',
+    authMiddleware,
+    requireRole('Lead Securite', 'Ingenieur SSI'),
+    async (req, res) => {
 
     try {
 
@@ -273,15 +325,18 @@ app.put('/api/taches/:id', async (req, res) => {
     }
 });
 
-app.delete('/api/taches/:id', async (req, res) => {
-
+// Supprimer une tâche : Lead Securite seulement
+app.delete('/api/taches/:id',
+    authMiddleware,
+    requireRole('Lead Securite'),
+    async (req, res) => {
     try {
 
         await pool.query(
             'DELETE FROM taches WHERE id = $1',
             [req.params.id]
         );
-
+        await logEvent('DELETE_TASK', req.user.id, req.ip, `ID: ${req.params.id}`);
         res.json({
             success: true
         });
@@ -297,8 +352,11 @@ app.delete('/api/taches/:id', async (req, res) => {
 
 // ── USERS ──
 
-app.get('/api/users', async (req, res) => {
-
+// Voir la liste des utilisateurs : Lead seulement
+app.get('/api/users',
+    authMiddleware,
+    requireRole('Lead Securite', 'Ingenieur SSI'),
+    async (req, res) => {
     try {
 
         const result = await pool.query(
