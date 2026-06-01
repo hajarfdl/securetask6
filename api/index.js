@@ -123,7 +123,11 @@ module.exports = async (req, res) => {
 
         // ── REGISTER ──
         if (url.includes('/register') && method === 'POST') {
-            const { nom, email, password, role } = req.body;
+            const { nom, email, password, role, codeAcces } = req.body;
+
+            if (!codeAcces || codeAcces.toUpperCase() !== process.env.ACCESS_CODE) {
+                return res.status(403).json({ success: false, message: "Code d'accès invalide." });
+            }
 
             if (!nom || !email || !password || !role) {
                 return res.status(400).json({ success: false, message: 'Tous les champs sont obligatoires.' });

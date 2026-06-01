@@ -65,17 +65,11 @@ async function initDB() {
             await pool.query(
             `INSERT INTO users (nom, email, mot_de_passe, role)
             VALUES
-            ($2, $1, $3, 'Lead Securite'),
-            ($4, $1, $5, 'Ingenieur SSI'),
-            ($6, $1, $7, 'Ingenieur SSI'),
-            ($8, $1, $9, 'Observateur')`,
-            [
-            h,
-            'Karim Alaoui', 'test@securetask.ma',
-            'Ahmad', 'ahmad@securetask.ma',
-            'Sara', 'sara@securetask.ma',
-            'Laila', 'laila@securetask.ma'
-          ]
+            ('Karim Alaoui', 'test@securetask.ma',  $1, 'Lead Securite'),
+            ('Ahmad',        'ahmad@securetask.ma', $1, 'Ingenieur SSI'),
+            ('Sara',         'sara@securetask.ma',  $1, 'Ingenieur SSI'),
+            ('Laila',        'laila@securetask.ma', $1, 'Observateur')`,
+            [h]
             );
 
             console.log('✅ Utilisateurs initiaux créés avec mots de passe hachés !');
@@ -178,7 +172,12 @@ app.post('/api/register', async (req, res) => {
 
     try {
 
-        const { nom, email, password } = req.body;
+        const { nom, email, password, codeAcces } = req.body;
+
+        // Loi 5 — vérification du code d'accès côté serveur
+        if (!codeAcces || codeAcces.toUpperCase() !== process.env.ACCESS_CODE) {
+            return res.status(403).json({ success: false, message: "Code d'accès invalide." });
+        }
 
         if (!nom || !email || !password) {
 

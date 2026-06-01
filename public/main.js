@@ -97,15 +97,6 @@ function initRegister() {
         errEl.style.display = 'none';
         sucEl.style.display = 'none';
         
-        // Vérification code d'accès
-        const { nom, email, password, codeAcces } = req.body;
-
-        if (!codeAcces || codeAcces.toUpperCase() !== process.env.ACCESS_CODE) {
-            return res.status(403).json({
-            success: false,
-            message: "Code d'accès invalide."
-            });
-        }
         // Vérification rôle
         if (!role) {
             errEl.style.display = 'block';
@@ -136,7 +127,8 @@ function initRegister() {
                     nom,
                     email,
                     password,
-                    role
+                    role,
+                    codeAcces
                 })
             });
 
